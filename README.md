@@ -1,172 +1,177 @@
-# envytui
+# nuvix
+
+> **Standalone, zero-dependency Terminal UI (TUI) & CLI GPU session manager for NVIDIA Optimus laptops on Linux** *(formerly `envytui`)*.
 
 <p align="center">
-  <img src="https://img.shields.io/badge/GitLab_CI%2FCD-passing-brightgreen?style=for-the-badge&logo=gitlab" alt="GitLab CI/CD" />
-  <img src="https://img.shields.io/badge/.NET_NativeAOT-10.0-purple?style=for-the-badge&logo=dotnet" alt=".NET NativeAOT" />
-  <img src="https://img.shields.io/badge/Dependencies-Zero-blue?style=for-the-badge" alt="Zero Dependencies" />
+  <img src="https://img.shields.io/badge/.NET_NativeAOT-10.0-purple?style=for-the-badge&logo=dotnet" alt=".NET 10.0 NativeAOT" />
+  <img src="https://img.shields.io/badge/Dependencies-Zero-blue?style=for-the-badge" alt="Zero Runtime Dependencies" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-orange?style=for-the-badge" alt="License GPL-3.0" />
-  <img src="https://img.shields.io/badge/Platform-Linux_Distro--Agnostic-lightgrey?style=for-the-badge&logo=linux" alt="Linux Distro-Agnostic" />
+  <img src="https://img.shields.io/badge/Platform-Linux-lightgrey?style=for-the-badge&logo=linux" alt="Linux" />
 </p>
 
-> **Standalone, zero-dependency, lightning-fast Terminal UI (TUI) & CLI GPU session manager for NVIDIA Optimus laptops on modern Linux.**
+> **Naming Note:** This repository was renamed from `envytui` to `nuvix`. In the current codebase (`src/EnvyTui/EnvyTui.csproj`), the compiled binary name (`envytui`), C# namespace (`EnvyTui`), and generated configuration file names (`envytui.conf`, `10-envytui.rules`, `10-envytui.conf`) still use the `envytui` identifier until the internal rename is completed.
 
 ---
 
-## ⚡ Elevator Pitch
+## Overview
 
-`envytui` is a high-performance Linux session manager engineered specifically for NVIDIA Optimus laptops (AMD/Intel iGPU + NVIDIA dGPU). Built from the ground up using **C# 12 and .NET NativeAOT**, it completely eliminates external tool dependencies (`envycontrol`, `lspci`, `bash`, `powerprofilesctl`). 
+`nuvix` is a Linux GPU mode manager engineered for dual-GPU NVIDIA Optimus laptops (AMD or Intel iGPU paired with an NVIDIA dGPU). Rewritten from its v1 Bash prototype into **C# and .NET 10 NativeAOT**, it eliminates external CLI wrappers such as `envycontrol`, `lspci`, `powerprofilesctl`, and `gum`.
 
-It directly inspects Linux kernel `sysfs` trees, writes atomic configuration files (`modprobe.d`, `udev`, `xorg`), and provides both a rich interactive terminal UI and a headless CLI suitable for modern Wayland compositors (Hyprland, Sway, Nival) and X11 setups.
+It inspects Linux kernel `sysfs` directly, writes `modprobe.d`, `udev`, and `Xorg` configuration files via atomic temp-file replacement, and exposes both an interactive `Spectre.Console` TUI dashboard and a scriptable headless CLI.
 
 ---
 
-## 🔄 Why the Rewrite? (Bash to C# NativeAOT)
+## Why the Rewrite? (v1 Bash to v2 .NET NativeAOT)
 
-`envytui` originally started as a shell script wrapper around external CLI utilities. While functional, wrapping tools like `envycontrol` introduced fragility across different Linux distributions, fragile parsing of `lspci` text output, and potential boot-loop risks if file writes were interrupted.
+The original v1 implementation (still present in the repository root as `envytui.sh`, `install.sh`, and `lib/*.sh`) wrapped external utilities and parsed command output in Bash. The v2 rewrite in `src/EnvyTui/` replaces that shell layer with a compiled native binary:
 
-| Feature | Legacy Version (Shell Script) | New Architecture (C# NativeAOT) |
+| Aspect | v1 Legacy (Bash Scripts) | v2 Current (`src/EnvyTui` — .NET NativeAOT) |
 | :--- | :--- | :--- |
-| **Tool Dependencies** | `envycontrol`, `lspci`, `powerprofilesctl`, `gum` | **Zero** (Standalone single binary) |
-| **Hardware Discovery** | `lspci` text scraping via subshells | **Pure Kernel SysFs Parsing** (`/sys/bus/pci/devices/`) |
-| **Startup Speed** | Slow (Multiple bash subshell invocations) | **Instant (< 10ms)** compiled to native machine code |
-| **File Operations** | Standard file writes (Risk of partial write) | **Atomic Transactions** (Temp file + `0644` + POSIX rename) |
-| **Bootloader Manipulation** | Modifies GRUB / systemd-boot configs | **Bootloader Independent** (Managed entirely via `modprobe.d`) |
-| **Type Safety & Testing** | Fragile bash strings | **Strongly typed C# 12** with Strategy Pattern |
+| **Runtime Dependencies** | `envycontrol`, `lspci`, `powerprofilesctl`, `gum` | **Zero external CLI tools** (standalone glibc binary) |
+| **Hardware Discovery** | Subshell text parsing (`lspci`) | **Direct Linux `sysfs` reads** (`/sys/bus/pci/devices/`, `/sys/class/power_supply/`) |
+| **Configuration Writes** | External wrapper / shell redirection | **Atomic temp-file rename** (`0644` permissions in target directory) |
+| **Interface** | `gum`-based interactive prompts | **Spectre.Console TUI** + headless CLI (`set`, `status`, `tui`) |
+| **Architecture** | Procedural shell scripts | **Layered C# with DI** (`Abstractions`, `Domain`, `Infrastructure`, `Presentation`) |
 
 ---
 
-## ✨ Features
+## Features
 
-- 🚀 **Zero External Dependencies:** No python packages, no third-party CLI wrappers, no bash script child processes.
-- ⚡ **Blazing Fast NativeAOT Single Binary:** Compiled straight to native `x86-64` machine code with minimal memory footprint.
-- 🔍 **Direct SysFs Donanım Discovery:** Directly inspects `/sys/bus/pci/devices/` for PCI classes (`0x03xxxx`), Vendor IDs (`0x10de`, `0x1002`, `0x8086`), bound drivers, and `/sys/class/power_supply/` for AC/Battery status.
-- 🛡️ **Atomic Configuration Transactions:** Guarantees zero system corruption. Files are written to temporary files within the target path, assigned `0644` POSIX permissions, and atomically replaced (`File.Move`).
-- 🔋 **Advanced Power Management (RTD3):** Configures Turing/Ampere/Ada NVIDIA dGPUs for Dynamic Power Management (`NVreg_DynamicPowerManagement=0x02` and udev `power/control="auto"`).
-- 🎨 **Modern Spectre.Console TUI:** Features a terminal dashboard with live hardware status, GPU driver details, battery levels, and intuitive arrow-key navigation.
-- 🤖 **Headless Automation CLI:** Complete headless support for script automation via `envytui set --mode hybrid --no-reboot`.
-- 🌐 **Distro & Compositor Agnostic:** Full support for Arch Linux, NixOS, Void Linux, Fedora, Debian, Ubuntu, Hyprland, Sway, KDE, GNOME, X11, and Wayland.
+- **Zero External Tool Dependencies:** Compiled with `.NET 10 NativeAOT` (`<PublishAot>true</PublishAot>`), requiring no .NET runtime, Python environment, or shell helpers on the target machine.
+- **Direct SysFs Hardware Discovery:** Scans `/sys/bus/pci/devices/` for graphics PCI classes (`0x03xxxx`), Vendor IDs (`0x10de` NVIDIA, `0x1002` AMD, `0x8086` Intel), bound kernel drivers, and `power/runtime_status`, plus `/sys/class/power_supply/` for AC and battery status.
+- **Atomic Configuration Replacement:** Writes temporary files inside the destination directory (avoiding cross-device `EXDEV` rename errors), applies `0644` Unix permissions via `File.SetUnixFileMode`, and atomically replaces the target file via `File.Move(..., overwrite: true)`.
+- **Three Optimus Profiles:** Supports `Integrated`, `Hybrid` (PRIME Offload with `NVreg_DynamicPowerManagement=0x02` and udev `power/control="auto"`), and `Nvidia` (`NVreg_DynamicPowerManagement=0x00` and `power/control="on"`).
+- **Interactive TUI & Headless CLI:** Includes a `Spectre.Console` terminal dashboard (`tui` / default command) alongside headless `set` and `status` subcommands for scripts and compositor keybindings.
 
 ---
 
-## 🖥️ Supported Hardware
+## Supported Hardware
 
-Designed for dual-GPU laptops equipped with an integrated graphics processor (iGPU) and a discrete NVIDIA graphics card (dGPU):
+Designed for dual-GPU laptops with an integrated GPU (AMD or Intel) and a discrete NVIDIA GPU:
 
 | iGPU | dGPU | Supported | Notes |
 | :--- | :--- | :---: | :--- |
-| **AMD Radeon (Ryzen 5000/6000/7000/8000/AI)** | **NVIDIA GeForce (GTX/RTX)** | ✅ **Yes** | Primary target architecture (e.g. Ryzen 7 5800H + RTX 3060) |
-| **Intel UHD / Iris Xe / Arc** | **NVIDIA GeForce (GTX/RTX)** | ✅ **Yes** | Full Optimus / PRIME Offload support |
-| AMD Radeon (Discrete) | AMD Radeon (Integrated) | ❌ No | NVIDIA Optimus specific |
+| **AMD Radeon (iGPU)** | **NVIDIA GeForce (GTX/RTX)** | Yes | Primary target architecture (e.g., Ryzen + RTX) |
+| **Intel UHD / Iris Xe / Arc** | **NVIDIA GeForce (GTX/RTX)** | Yes | Optimus / PRIME Offload |
+| AMD Radeon (Discrete) | AMD Radeon (Integrated) | No | NVIDIA Optimus specific |
 
 ---
 
-## ⚙️ How It Works (Under the Hood)
+## How It Works
 
-```
+```text
                        ┌────────────────────────┐
                        │   SysFsReader / SysFs  │
                        │   (/sys/bus/pci/...)   │
                        └───────────┬────────────┘
-                                   │ Donanım Discovery
+                                   │ Hardware Discovery
                                    ▼
 ┌───────────────────┐    ┌───────────────────┐    ┌───────────────────┐
 │   Dashboard TUI   │ ── │   OptimusEngine   │ ── │   Headless CLI    │
-│ (Spectre.Console) │    │  (Strategy Pattern)│   │ (envytui set ...) │
+│ (Spectre.Console) │    │  (Strategy Layer) │    │ (envytui set ...) │
 └───────────────────┘    └───────────┬───────┘    └───────────────────┘
                                      │
                      ┌───────────────┼───────────────┐
                      ▼               ▼               ▼
              ┌──────────────┐ ┌──────────────┐ ┌──────────────┐
-             │ Integrated   │ │ Hybrid       │ │ Nvidia       │
-             │ Strategy     │ │ Strategy     │ │ Strategy     │
+             │  Integrated  │ │    Hybrid    │ │    Nvidia    │
+             │   Strategy   │ │   Strategy   │ │   Strategy   │
              └───────┬──────┘ └───────┬──────┘ └───────┬──────┘
                      └───────────────┼───────────────┘
-                                     │ Apply Atomic Config
+                                     │ Atomic File Replace
                                      ▼
                        ┌────────────────────────┐
                        │   AtomicFileWriter     │
-                       │  (/etc/modprobe.d/...) │
-                       └───────────┬────────────┘
-                                   │ POSIX libc P/Invoke
-                                   ▼
-                       ┌────────────────────────┐
-                       │   sync() + reboot()    │
+                       │  /etc/modprobe.d/...   │
+                       │  /etc/udev/rules.d/... │
+                       │  /etc/X11/xorg.conf.d/ │
                        └────────────────────────┘
 ```
 
-1. **Hardware Discovery:** `SysFsGpuDetector` scans `/sys/bus/pci/devices/` to detect PCI vendor IDs (`0x10de` NVIDIA), PCI slot addresses (`0000:01:00.0`), active kernel drivers, and power states (`active`, `runtimeD3`, `suspended`).
-2. **Strategy Execution:** Depending on the requested profile (`Integrated`, `Hybrid`, or `Nvidia`), `OptimusEngine` invokes the corresponding `IOptimusModeStrategy`.
-3. **Atomic File Write:** `AtomicFileWriter` creates temporary files in `/etc/modprobe.d/`, `/etc/udev/rules.d/`, and `/etc/X11/xorg.conf.d/`, applies `0644` Unix permissions, flushes buffers, and performs an atomic POSIX rename to prevent partial writes.
-4. **POSIX Syscall Reboot:** When a reboot is requested, `OptimusEngine` calls `sync()` and `reboot()` via `libc` P/Invoke to restart the machine smoothly without invoking shell processes.
+### Managed Configuration Files
+
+Applying a mode writes the following files (paths defined in `OptimusConfigPathOptions`):
+
+- `/etc/modprobe.d/envytui.conf` — kernel module blacklist (`Integrated`) or `nvidia` / `nvidia-drm` options (`Hybrid`, `Nvidia`).
+- `/etc/udev/rules.d/10-envytui.rules` — PCIe Runtime Power Management (`power/control="auto"` or `"on"`).
+- `/etc/X11/xorg.conf.d/10-envytui.conf` — Xorg device layout with formatted `PCI:bus:dev:func` BusIDs.
 
 ---
 
-## 📦 Installation
+## Building From Source
 
-### Option 1: Quick Download (Pre-compiled Native Binary)
+### Prerequisites
 
-Download the standalone native binary from the latest GitLab Release and place it in your `PATH`:
+- [.NET 10.0 SDK](https://dotnet.microsoft.com/download) (`EnvyTui.csproj` targets `net10.0`)
+- Native C/C++ linker toolchain (`clang` or `gcc`, plus `zlib` development headers) for NativeAOT compilation
+- Linux (`x86_64`)
+
+### Development Build & Run
 
 ```bash
-sudo curl -L https://gitlab.com/karsterr/envytui/-/releases/permalink/latest/downloads/envytui -o /usr/local/bin/envytui
-sudo chmod +x /usr/local/bin/envytui
+git clone https://github.com/karsterr/nuvix.git
+cd nuvix
+
+# Build in Debug mode
+dotnet build src/EnvyTui/EnvyTui.csproj
+
+# Inspect hardware and current mode (no root required)
+dotnet run --project src/EnvyTui/EnvyTui.csproj -- status
 ```
 
-### Option 2: Build From Source (NativeAOT)
+### NativeAOT Release Publish
 
-Requirements: [.NET 8.0 SDK or newer](https://dotnet.microsoft.com/download) and standard C build tools (`clang` or `gcc`).
+`PublishAot` is enabled by default in `src/EnvyTui/EnvyTui.csproj`:
 
 ```bash
-# Clone repository
-git clone https://gitlab.com/karsterr/envytui.git
-cd envytui
+dotnet publish src/EnvyTui/EnvyTui.csproj -c Release -r linux-x64
 
-# Publish NativeAOT Release Binary
-dotnet publish src/EnvyTui/EnvyTui.csproj -c Release -r linux-x64 /p:PublishAot=true
-
-# Copy binary to system PATH
-sudo cp src/EnvyTui/bin/Release/net10.0/linux-x64/publish/envytui /usr/local/bin/
+# Install compiled standalone binary to PATH
+sudo cp src/EnvyTui/bin/Release/net10.0/linux-x64/publish/envytui /usr/local/bin/envytui
 sudo chmod +x /usr/local/bin/envytui
 ```
 
 ---
 
-## 🚀 Usage
+## Usage
 
-### 1. Interactive Terminal UI (TUI) Mode
+### 1. Interactive Terminal UI (Default)
 
-Simply run `sudo envytui` to launch the interactive dashboard:
+Launch the interactive dashboard (`tui` is the default command):
 
 ```bash
 sudo envytui
+# or explicitly:
+sudo envytui tui
 ```
 
-*(Note: Root privileges are required to write `/etc/modprobe.d/` and `/etc/udev/rules.d/` configurations).*
+*(Root privileges are checked via `libc` `geteuid()` and are required to modify files under `/etc/`.)*
 
-### 2. Headless CLI Mode (Automation & Scripts)
+### 2. Headless CLI Mode
 
-Switch GPU modes directly from shell scripts, login hooks, or Wayland keybindings without launching the UI:
+Switch modes directly from shell scripts or keybindings:
 
 ```bash
-# Switch to Hybrid (PRIME Offload) mode and reboot
-sudo envytui set --mode hybrid
+# Switch to Hybrid (PRIME Offload) without immediate kernel reboot (recommended)
+sudo envytui set --mode hybrid --no-reboot
 
-# Switch to Integrated (iGPU only) mode without rebooting
+# Switch to Integrated (iGPU only) without rebooting
 sudo envytui set --mode integrated --no-reboot
 
-# Switch to NVIDIA (Max Performance) mode
+# Switch to NVIDIA (dGPU primary) and reboot immediately
 sudo envytui set --mode nvidia
 ```
 
 ### 3. Check System & GPU Status
 
-Inspect current GPU profile, driver status, and battery state (no root required):
+Inspect detected GPUs, bound drivers, power source, and active profile without root privileges:
 
 ```bash
 envytui status
 ```
 
 **Example Output:**
+
 ```text
 Current Optimus Mode: Hybrid
 Integrated iGPU: AMD Graphics (0x1002:0x1638) (0000:06:00.0) - Driver: amdgpu
@@ -176,28 +181,55 @@ Power Source:    Battery (Battery: 75%, Status: Discharging)
 
 ---
 
-## 🚦 Optimus Profiles Comparison
+## Important Operational Notes
 
-| Profile | GPU Allocation | Power Consumption | Dynamic Power Management | Recommended Use Case |
+- **Reboot Behavior:** When `--no-reboot` is omitted, `OptimusEngine` invokes POSIX `sync()` followed directly by the Linux `reboot(LINUX_REBOOT_CMD_RESTART)` syscall via `libc` P/Invoke (bypassing `systemd`/init shutdown hooks). For a graceful desktop/service shutdown, pass `--no-reboot` and restart with `systemctl reboot`.
+- **Initramfs:** On distributions that embed NVIDIA kernel modules in the initramfs (such as Arch Linux with `mkinitcpio` or Fedora with `dracut`), regenerate your initramfs after switching modes if `modprobe.d` blacklist changes do not take effect on boot.
+
+---
+
+## Optimus Profiles Comparison
+
+| Profile | GPU Allocation | Modprobe Settings | Udev Power Control | Typical Use Case |
 | :--- | :--- | :--- | :--- | :--- |
-| **Integrated** | iGPU Only (NVIDIA blacklisted) | 🍃 Lowest (dGPU powered off) | N/A | Battery saver, travel, office work |
-| **Hybrid** | iGPU Primary + dGPU PRIME Offload | ⚖️ Dynamic (Offload on demand) | `NVreg_DynamicPowerManagement=0x02` | Daily driving, Wayland compositors |
-| **Nvidia** | dGPU Primary (Always active) | ⚡ Maximum Performance | `NVreg_DynamicPowerManagement=0x00` | Heavy gaming, CUDA, 3D rendering |
+| **Integrated** | iGPU only (NVIDIA & Nouveau blacklisted) | `blacklist nvidia*`, `alias nvidia* off` | `auto` | Maximum battery life, travel, office work |
+| **Hybrid** | iGPU primary + NVIDIA PRIME Offload | `NVreg_DynamicPowerManagement=0x02`, `nvidia-drm modeset=1` | `auto` | Daily use, Wayland compositors |
+| **Nvidia** | dGPU primary (always powered on) | `NVreg_DynamicPowerManagement=0x00`, `nvidia-drm modeset=1` | `on` | Heavy gaming, CUDA, 3D workloads |
 
 ---
 
-## 🤝 Contributing
+## Repository Layout
 
-Contributions are welcome! Feel free to open issues or submit Merge Requests on [GitLab](https://gitlab.com/karsterr/envytui).
-
-1. Fork the project repository.
-2. Create your feature branch (`git checkout -b feature/AmazingFeature`).
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`).
-4. Push to the branch (`git push origin feature/AmazingFeature`).
-5. Open a Merge Request.
+```text
+.
+├── src/EnvyTui/              # v2 C# / .NET 10 NativeAOT application
+│   ├── Abstractions/         # Core interfaces (ISysFsReader, IGpuDetector, IOptimusEngine, ...)
+│   ├── Domain/               # Enums and record models
+│   ├── Infrastructure/       # SysFs readers, atomic config writers, strategies, libc P/Invoke
+│   ├── Presentation/         # Spectre.Console TUI dashboard, CLI commands, DI registrar
+│   ├── EnvyTui.csproj        # Project configuration (net10.0, PublishAot)
+│   └── Program.cs            # Entry point and CLI routing
+├── envytui.sh                # Legacy v1 Bash entry point
+├── install.sh                # Legacy v1 Bash installer
+├── lib/                      # Legacy v1 Bash helpers (gpu.sh, power.sh, state.sh)
+├── ARCHITECTURE.md           # Technical architecture notes
+└── CONTRIBUTING.md           # Contribution guidelines
+```
 
 ---
 
-## 📄 License
+## Contributing
 
-Distributed under the **GNU General Public License v3.0**. See [`LICENSE`](LICENSE) for more details.
+Contributions are welcome! Feel free to open an issue or submit a Pull Request on [GitHub](https://github.com/karsterr/nuvix).
+
+1. Fork the repository.
+2. Create a feature branch (`git checkout -b feat/your-feature`).
+3. Commit your changes (`git commit -m "feat: describe your change"`).
+4. Push to your branch (`git push origin feat/your-feature`).
+5. Open a Pull Request.
+
+---
+
+## License
+
+Distributed under the **GNU General Public License v3.0**. See [`LICENSE`](LICENSE) for details.
