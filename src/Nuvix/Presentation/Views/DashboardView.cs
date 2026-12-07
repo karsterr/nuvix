@@ -28,6 +28,7 @@ public sealed class DashboardView
         AnsiConsole.MarkupLine("[grey]NVIDIA Optimus GPU Session Manager for Linux[/]\n");
 
         var currentMode = _optimusEngine.GetCurrentMode();
+        var configuredMode = _optimusEngine.GetConfiguredMode();
         var gpus = _optimusEngine.GetGpus();
         var power = _optimusEngine.GetPowerStatus();
 
@@ -112,9 +113,9 @@ public sealed class DashboardView
             return 0;
         }
 
-        if (targetMode.Value == currentMode)
+        if (targetMode.Value == configuredMode)
         {
-            AnsiConsole.MarkupLine($"[yellow]System is already in {targetMode.Value} mode.[/]");
+            AnsiConsole.MarkupLine($"[yellow]System is already configured in {targetMode.Value} mode.[/]");
             return 0;
         }
 

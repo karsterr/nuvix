@@ -14,6 +14,20 @@ public sealed class SystemdRebooter : ISystemRebooter
         "/bin/systemctl"
     ];
 
+    private readonly Func<string?> _executableResolver;
+    private readonly IReadOnlyList<string> _arguments;
+
+    public SystemdRebooter()
+        : this(ResolveSystemctlPath, ["reboot"])
+    {
+    }
+
+    internal SystemdRebooter(Func<string?> executableResolver, IReadOnlyList<string> arguments)
+    {
+        _executableResolver = executableResolver;
+        _arguments = arguments;
+    }
+
     public async Task<bool> TryRebootAsync(CancellationToken ct = default)
     {
         if (!OperatingSystem.IsLinux())
@@ -21,12 +35,13 @@ public sealed class SystemdRebooter : ISystemRebooter
             return false;
         }
 
-        var executable = ResolveSystemctlPath();
-        if (executable is null)
+        var executable = _executableResolver();
+        if (string.IsNullOrWhiteSpace(executable))
         {
             return false;
         }
 
+        Process? process = null;
         try
         {
             var startInfo = new ProcessStartInfo
@@ -37,24 +52,58 @@ public sealed class SystemdRebooter : ISystemRebooter
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
-            startInfo.ArgumentList.Add("reboot");
+            foreach (var arg in _arguments)
+            {
+                startInfo.ArgumentList.Add(arg);
+            }
 
-            using var process = Process.Start(startInfo);
+            process = Process.Start(startInfo);
             if (process is null)
             {
                 return false;
             }
 
-            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            // Concurrently drain both stdout and stderr so full OS pipe buffers can never deadlock WaitForExitAsync.
+            var drainStdout = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, ct);
+            var drainStderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
+            var waitExit = process.WaitForExitAsync(ct);
+
+            await Task.WhenAll(drainStdout, drainStderr, waitExit).ConfigureAwait(false);
             return process.ExitCode == 0;
         }
         catch (OperationCanceledException)
         {
+            TryKillProcess(process);
             throw;
         }
         catch
         {
+            TryKillProcess(process);
             return false;
+        }
+        finally
+        {
+            process?.Dispose();
+        }
+    }
+
+    private static void TryKillProcess(Process? process)
+    {
+        if (process is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch
+        {
+            // Best-effort cleanup on cancellation or error.
         }
     }
 

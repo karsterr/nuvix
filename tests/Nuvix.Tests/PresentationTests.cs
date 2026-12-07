@@ -15,16 +15,19 @@ public sealed class PresentationTests
     private sealed class StubEngine : IOptimusEngine
     {
         public OptimusMode CurrentMode { get; set; } = OptimusMode.Hybrid;
+        public OptimusMode? ConfiguredMode { get; set; }
         public List<OptimusMode> AppliedModes { get; } = [];
         public int RebootCalls { get; private set; }
         public bool RebootResult { get; set; } = true;
 
         public OptimusMode GetCurrentMode() => CurrentMode;
+        public OptimusMode? GetConfiguredMode() => ConfiguredMode;
 
         public Task<bool> SetModeAsync(OptimusMode targetMode, bool noReboot = true, CancellationToken ct = default)
         {
             AppliedModes.Add(targetMode);
             CurrentMode = targetMode;
+            ConfiguredMode = targetMode;
             return Task.FromResult(true);
         }
 
@@ -92,6 +95,25 @@ public sealed class PresentationTests
         Assert.Equal(0, exitCode);
         Assert.Single(engine.AppliedModes, OptimusMode.Integrated);
         Assert.Equal(0, engine.RebootCalls);
+    }
+
+    [Fact]
+    public async Task SetModeCommand_FreshSystemHybrid_AppliesExplicitly_ThenSkipsSecondInvocation()
+    {
+        var engine = new StubEngine { CurrentMode = OptimusMode.Hybrid, ConfiguredMode = null };
+        var cmd = new SetModeCommand(engine, new StubRootValidator(isRoot: true));
+        var ctx = new CommandContext([], new EmptyRemainingArgs(), "set", null);
+
+        // First call on fresh system must NOT silently no-op.
+        var firstExit = await cmd.ExecuteAsync(ctx, new SetModeCommandSettings { Mode = "hybrid" });
+        Assert.Equal(0, firstExit);
+        Assert.Single(engine.AppliedModes, OptimusMode.Hybrid);
+        Assert.Equal(OptimusMode.Hybrid, engine.ConfiguredMode);
+
+        // Second call once explicitly configured should short-circuit without reapplying.
+        var secondExit = await cmd.ExecuteAsync(ctx, new SetModeCommandSettings { Mode = "hybrid" });
+        Assert.Equal(0, secondExit);
+        Assert.Single(engine.AppliedModes);
     }
 
     [Fact]

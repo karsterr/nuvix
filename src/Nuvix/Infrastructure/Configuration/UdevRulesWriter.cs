@@ -10,6 +10,9 @@ public sealed class UdevRulesWriter
     private readonly IAtomicFileWriter _fileWriter;
     private readonly OptimusConfigPathOptions _options;
 
+    internal string TargetPath => _options.FullUdevPath;
+    internal IAtomicFileWriter FileWriter => _fileWriter;
+
     public UdevRulesWriter(IAtomicFileWriter fileWriter, OptimusConfigPathOptions options)
     {
         _fileWriter = fileWriter;

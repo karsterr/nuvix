@@ -11,6 +11,9 @@ public sealed class XorgConfigWriter
     private readonly IAtomicFileWriter _fileWriter;
     private readonly OptimusConfigPathOptions _options;
 
+    internal string TargetPath => _options.FullXorgPath;
+    internal IAtomicFileWriter FileWriter => _fileWriter;
+
     public XorgConfigWriter(IAtomicFileWriter fileWriter, OptimusConfigPathOptions options)
     {
         _fileWriter = fileWriter;

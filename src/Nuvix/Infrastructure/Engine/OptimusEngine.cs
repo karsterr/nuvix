@@ -41,8 +41,74 @@ public sealed class OptimusEngine : IOptimusEngine
             return OptimusMode.Hybrid; // Default fallback for Linux laptops without custom config
         }
 
-        var content = _sysFsReader.ReadAllText(modprobeFile);
+        return ParseExplicitModprobeMode(_sysFsReader.ReadAllText(modprobeFile)) ?? OptimusMode.Hybrid;
+    }
 
+    public OptimusMode? GetConfiguredMode()
+    {
+        var modprobeFile = _options.FullModprobePath;
+        var udevFile = _options.FullUdevPath;
+        var xorgFile = _options.FullXorgPath;
+
+        if (!_sysFsReader.Exists(modprobeFile) ||
+            !_sysFsReader.Exists(udevFile) ||
+            !_sysFsReader.Exists(xorgFile))
+        {
+            return null;
+        }
+
+        var modprobeMode = ParseExplicitModprobeMode(_sysFsReader.ReadAllText(modprobeFile));
+        if (!modprobeMode.HasValue)
+        {
+            return null;
+        }
+
+        var expectedHeader = $"# Mode: {modprobeMode.Value}";
+        var udevContent = _sysFsReader.ReadAllText(udevFile);
+        var xorgContent = _sysFsReader.ReadAllText(xorgFile);
+
+        if (!udevContent.Contains(expectedHeader, StringComparison.OrdinalIgnoreCase) ||
+            !xorgContent.Contains(expectedHeader, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return modprobeMode.Value;
+    }
+
+    public async Task<bool> SetModeAsync(OptimusMode targetMode, bool noReboot = true, CancellationToken ct = default)
+    {
+        // 1. Validate root privileges before modifying system files.
+        _rootValidator.EnsureRootAccess();
+
+        // 2. Resolve the mode strategy without reflection (NativeAOT-safe).
+        var strategy = _strategies.FirstOrDefault(s => s.TargetMode == targetMode);
+        if (strategy is null)
+        {
+            throw new NotSupportedException($"No strategy is registered for Optimus mode '{targetMode}'.");
+        }
+
+        // 3. Skip writing only when all managed config files already explicitly match targetMode.
+        var configuredMode = GetConfiguredMode();
+        if (configuredMode == targetMode)
+        {
+            return true;
+        }
+
+        // 4. Apply configuration files transactionally (modprobe, udev, Xorg).
+        await strategy.ApplyAsync(ct).ConfigureAwait(false);
+
+        // 5. Trigger graceful reboot only when explicitly requested.
+        if (!noReboot)
+        {
+            await _rebooter.TryRebootAsync(ct).ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    private static OptimusMode? ParseExplicitModprobeMode(string content)
+    {
         if (content.Contains("blacklist nvidia", StringComparison.OrdinalIgnoreCase) ||
             content.Contains("# Mode: Integrated", StringComparison.OrdinalIgnoreCase))
         {
@@ -61,37 +127,7 @@ public sealed class OptimusEngine : IOptimusEngine
             return OptimusMode.Hybrid;
         }
 
-        return OptimusMode.Hybrid;
-    }
-
-    public async Task<bool> SetModeAsync(OptimusMode targetMode, bool noReboot = true, CancellationToken ct = default)
-    {
-        // 1. Validate root privileges before modifying system files.
-        _rootValidator.EnsureRootAccess();
-
-        var currentMode = GetCurrentMode();
-        if (currentMode == targetMode)
-        {
-            return true;
-        }
-
-        // 2. Resolve the mode strategy without reflection (NativeAOT-safe).
-        var strategy = _strategies.FirstOrDefault(s => s.TargetMode == targetMode);
-        if (strategy is null)
-        {
-            throw new NotSupportedException($"No strategy is registered for Optimus mode '{targetMode}'.");
-        }
-
-        // 3. Apply configuration files atomically (modprobe, udev, Xorg).
-        await strategy.ApplyAsync(ct).ConfigureAwait(false);
-
-        // 4. Trigger graceful reboot only when explicitly requested.
-        if (!noReboot)
-        {
-            await _rebooter.TryRebootAsync(ct).ConfigureAwait(false);
-        }
-
-        return true;
+        return null;
     }
 
     public Task<bool> RebootAsync(CancellationToken ct = default)

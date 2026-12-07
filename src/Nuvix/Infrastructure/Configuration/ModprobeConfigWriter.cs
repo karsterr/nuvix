@@ -10,6 +10,9 @@ public sealed class ModprobeConfigWriter
     private readonly IAtomicFileWriter _fileWriter;
     private readonly OptimusConfigPathOptions _options;
 
+    internal string TargetPath => _options.FullModprobePath;
+    internal IAtomicFileWriter FileWriter => _fileWriter;
+
     public ModprobeConfigWriter(IAtomicFileWriter fileWriter, OptimusConfigPathOptions options)
     {
         _fileWriter = fileWriter;

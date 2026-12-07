@@ -63,14 +63,22 @@ public sealed class SetModeCommand : AsyncCommand<SetModeCommandSettings>
             return 1;
         }
 
-        var currentMode = _optimusEngine.GetCurrentMode();
-        if (currentMode == targetMode.Value)
+        var configuredMode = _optimusEngine.GetConfiguredMode();
+        if (configuredMode == targetMode.Value)
         {
-            AnsiConsole.MarkupLine($"[yellow]System is already running in {targetMode.Value} mode.[/]");
+            AnsiConsole.MarkupLine($"[yellow]System is already configured in {targetMode.Value} mode.[/]");
             return 0;
         }
 
-        AnsiConsole.MarkupLine($"[bold green]Switching Optimus mode to:[/] [bold yellow]{targetMode.Value}[/]");
+        var currentMode = _optimusEngine.GetCurrentMode();
+        if (!configuredMode.HasValue && currentMode == targetMode.Value)
+        {
+            AnsiConsole.MarkupLine($"[bold green]Applying explicit Optimus mode configuration:[/] [bold yellow]{targetMode.Value}[/]");
+        }
+        else
+        {
+            AnsiConsole.MarkupLine($"[bold green]Switching Optimus mode to:[/] [bold yellow]{targetMode.Value}[/]");
+        }
         await _optimusEngine.SetModeAsync(targetMode.Value, noReboot: true);
 
         var shouldReboot = settings.Reboot && !settings.NoReboot;
