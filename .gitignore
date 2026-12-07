@@ -1,9 +1,49 @@
-# Editor files
+# .NET / C# build artifacts
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+artifacts/
+publish/
+
+# NativeAOT & native debug symbols / objects
+*.o
+*.dbg
+*.pdb
+*.mdb
+*.ilk
+*.exp
+*.lib
+
+# NuGet & test outputs
+*.nupkg
+*.snupkg
+*.nuget.props
+*.nuget.targets
+project.lock.json
+project.fragment.lock.json
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+coverage/
+
+# IDE & Editor files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
 *.swp
 *.swo
 *~
-.vscode/
-.idea/
 *.sublime-project
 *.sublime-workspace
 
@@ -11,6 +51,3 @@
 .DS_Store
 Thumbs.db
 Desktop.ini
-
-# envytui state (user-specific, not repo content)
-state

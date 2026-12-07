@@ -34,10 +34,10 @@ What actually happened. Include any error messages or terminal output.
 
 - **Distro & version:**
 - **Kernel version:** (`uname -r`)
-- **envycontrol version:** (`envycontrol --version`)
-- **gum version:** (`gum --version`)
-- **Shell:** (bash / zsh)
+- **Display server / compositor:** (Wayland / Hyprland / Sway / GNOME / KDE / X11)
+- **nuvix version / commit:**
+- **Output of `nuvix status`:**
 
 ## Additional Context
 
-Any other relevant information (logs, screenshots, etc.)
+Any other relevant information (logs, `/etc/modprobe.d/nuvix.conf`, screenshots, etc.)

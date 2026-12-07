@@ -1,14 +1,14 @@
-# envytui Architecture Specification
+# nuvix Architecture Specification
 
-This document provides a comprehensive technical overview of the internal architecture, design patterns, and engineering choices behind **`envytui`**—the standalone, zero-dependency NVIDIA Optimus session manager for Linux.
+This document provides a technical overview of the internal architecture, design patterns, and engineering choices behind **`nuvix`**—the standalone, zero-dependency NVIDIA Optimus session manager for Linux.
 
 ---
 
-## 📐 High-Level Architecture Overview
+## High-Level Architecture Overview
 
-`envytui` is built using **C# 12 and .NET NativeAOT**. It is designed as a self-contained, single-binary application that interacts directly with Linux kernel interfaces (`sysfs`), POSIX C runtime functions (`libc`), and configuration paths (`/etc/modprobe.d`, `/etc/udev/rules.d`).
+`nuvix` is built with **C# and .NET 10 NativeAOT**. It is designed as a self-contained single binary that interacts directly with Linux kernel `sysfs` interfaces, POSIX `libc` (`geteuid`), and system configuration directories (`/etc/modprobe.d`, `/etc/udev/rules.d`, `/etc/X11/xorg.conf.d`).
 
-```
+```text
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                          PRESENTATION LAYER                                 │
 │      ┌─────────────────────────────┐       ┌───────────────────────────┐    │
@@ -23,128 +23,98 @@ This document provides a comprehensive technical overview of the internal archit
 │                    ┌───────────────────────────────────────┐                │
 │                    │            OptimusEngine              │                │
 │                    └──────────────────┬────────────────────┘                │
-│                                       │ Strategy Pattern                    │
-│             ┌─────────────────────────┼─────────────────────────┐           │
-│             ▼                         ▼                         ▼           │
-│  ┌────────────────────┐    ┌────────────────────┐    ┌────────────────────┐ │
-│  │ IntegratedStrategy │    │   HybridStrategy   │    │   NvidiaStrategy   │ │
-│  └──────────┬─────────┘    └──────────┬─────────┘    └──────────┬─────────┘ │
-└─────────────┼─────────────────────────┼─────────────────────────┼───────────┘
-              │                         │                         │
-┌─────────────┼─────────────────────────┼─────────────────────────┼───────────┐
-│             ▼                         ▼                         ▼           │
+│                                       │ IOptimusModeStrategy                │
+│                                       ▼                                     │
+│                    ┌───────────────────────────────────────┐                │
+│                    │          OptimusModeStrategy          │                │
+│                    │      (Integrated / Hybrid / Nvidia)   │                │
+│                    └──────────────────┬────────────────────┘                │
+└───────────────────────────────────────┼─────────────────────────────────────┘
+                                        │
+┌───────────────────────────────────────┼─────────────────────────────────────┐
+│                     ┌─────────────────┴─────────────────┐                   │
+│                     ▼                                   ▼                   │
 │                           INFRASTRUCTURE & SYSTEM                           │
 │  ┌──────────────────────┐    ┌───────────────────┐    ┌───────────────────┐ │
-│  │     SysFsReader      │    │  AtomicFileWriter │    │ LinuxRootAccess   │ │
-│  │ (/sys/bus/pci/...)   │    │ (/etc/modprobe.d) │    │  (POSIX libc)     │ │
+│  │     SysFsReader      │    │  AtomicFileWriter │    │ LinuxRootAccess & │ │
+│  │ (/sys/bus/pci/...)   │    │ (/etc/modprobe.d) │    │ SystemdRebooter   │ │
 │  └──────────────────────┘    └───────────────────┘    └───────────────────┘ │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 🔍 Layer 1: Hardware & SysFs Discovery
+## Layer 1: Hardware & SysFs Discovery
 
-Unlike traditional Optimus scripts that rely on parsing `lspci` or external Python utilities, `envytui` communicates directly with the Linux virtual filesystem (`sysfs`).
+Unlike traditional Optimus scripts that parse `lspci` or wrap Python utilities, `nuvix` reads the Linux `sysfs` virtual filesystem directly via `ISysFsReader`.
 
 ### 1.1 PCI Device Scanning (`SysFsGpuDetector`)
-The GPU detector iterates through entries in `/sys/bus/pci/devices/` and inspects kernel attribute files:
+`SysFsGpuDetector` enumerates `/sys/bus/pci/devices/` in deterministic order and inspects kernel attribute files:
 
-- **PCI Class Filtering:** Reads `/sys/bus/pci/devices/{slot}/class`. Devices starting with base class `0x03` are identified as graphics controllers:
+- **PCI Class Filtering:** Reads `/sys/bus/pci/devices/{slot}/class`. Devices with base class `0x03` are identified as graphics controllers:
   - `0x030000`: VGA Compatible Controller
   - `0x030100`: XGA Controller
-  - `0x030200`: 3D Controller (Typically discrete dGPU)
+  - `0x030200`: 3D Controller (typically discrete dGPU)
   - `0x038000`: Display Controller
 - **Vendor Identification:** Reads `/sys/bus/pci/devices/{slot}/vendor`:
-  - `0x10de` ➔ `GpuVendor.Nvidia`
-  - `0x1002` ➔ `GpuVendor.Amd`
-  - `0x8086` ➔ `GpuVendor.Intel`
-- **Driver Symlink Resolution:** Resolves `/sys/bus/pci/devices/{slot}/driver` link target to determine the active kernel driver (`nvidia`, `amdgpu`, `i915`, `xe`, or none).
-- **Runtime Power Status:** Reads `/sys/bus/pci/devices/{slot}/power/runtime_status` to report current GPU state (`active`, `runtimeD3`, `suspended`, `off`).
+  - `0x10de` → `GpuVendor.Nvidia`
+  - `0x1002` → `GpuVendor.Amd`
+  - `0x8086` → `GpuVendor.Intel`
+- **Driver Symlink Resolution:** Reads `/sys/bus/pci/devices/{slot}/driver` symlink target to determine the bound kernel driver (`nvidia`, `amdgpu`, `i915`, `xe`, or `null` if unbound).
+- **Power State Inspection (`SysFsPowerStateParser`):**
+  - Reads `/sys/bus/pci/devices/{slot}/power_state` for ACPI/PCI device states (`D3cold`, `D3hot` → `RuntimeD3`; `D0` → `Active`; `off` → `Off`).
+  - Reads `/sys/bus/pci/devices/{slot}/power/runtime_status` for Linux runtime PM states (`active`, `resuming`, `suspended`, `suspending`, `unsupported`).
 
 ### 1.2 Power Supply Monitoring (`SysFsPowerManager`)
 Scans `/sys/class/power_supply/`:
-- Identifies supply types (`Mains`, `AC`, `ADP`, `Battery`).
-- Reads `/sys/class/power_supply/{name}/online` (`1` = AC connected, `0` = Discharging).
-- Reads `/sys/class/power_supply/{name}/capacity` (Battery level percentage).
+- Identifies AC adapters (`Mains`, `AC`, `ADP`, `ACAD`) and reads `online` (`1` = connected, `0` = disconnected).
+- Identifies batteries (`Battery`) and reads `capacity` and `status`.
 
 ---
 
-## 🛡️ Layer 2: Atomic Transactional Configuration Writer
+## Layer 2: Atomic Transactional Configuration Writer
 
-Writing GPU configurations to `/etc/` can leave system configurations corrupted if power is lost or the application is interrupted. `envytui` implements an **Atomic Transactional Writer** (`AtomicFileWriter`).
+Writing GPU configuration files under `/etc/` must avoid leaving truncated or half-written files on disk. `nuvix` uses `AtomicFileWriter`:
 
-### 2.1 Cross-Device Link Safety (`EXDEV` Prevention)
-In Linux, atomic file renaming (`File.Move`) across different filesystem partitions fails with `EXDEV` (Cross-device link). To guarantee atomicity across exotic partitioning schemes:
-1. `AtomicFileWriter` creates temporary files **inside the exact destination directory** (e.g. `/etc/modprobe.d/envytui.conf.abc12345.tmp`).
-2. Content is written to the temporary file.
-3. POSIX file permissions are explicitly assigned (`0644` - `UserRead | UserWrite | GroupRead | OtherRead`) via C# 12 `File.SetUnixFileMode`.
-4. File buffers are flushed to disk.
-5. The temporary file is atomically renamed over the destination file. If an exception occurs, cleanup handlers automatically remove the temporary file.
+### 2.1 Cross-Device Safety (`EXDEV`) and Real Disk Flushing
+1. Creates a uniquely named temporary file **inside the destination directory** (e.g., `/etc/modprobe.d/nuvix.conf.<guid>.tmp`) with `FileMode.CreateNew`.
+2. Writes UTF-8 content without a BOM using `FileStream` with `FileOptions.Asynchronous | FileOptions.WriteThrough`.
+3. Flushes managed buffers (`FlushAsync`) and calls `fs.Flush(flushToDisk: true)` (`fsync`) so data reaches stable storage before rename.
+4. Explicitly assigns POSIX `0644` permissions (`UserRead | UserWrite | GroupRead | OtherRead`) via `File.SetUnixFileMode`.
+5. Atomically replaces the target file with `File.Move(tempFilePath, targetFilePath, overwrite: true)`. Any exception cleans up the temporary file.
 
 ### 2.2 Managed Configuration Files
-- **Modprobe Configuration (`/etc/modprobe.d/envytui.conf`):** Controls kernel module loading, DRM modesetting (`nvidia-drm modeset=1`), driver blacklisting (`blacklist nouveau`, `blacklist nvidia`), and Turing/Ampere/Ada Dynamic Power Management (`NVreg_DynamicPowerManagement=0x02`).
-- **Udev Rules (`/etc/udev/rules.d/10-envytui.rules`):** Enables PCIe Runtime Power Management (`power/control="auto"`) for NVIDIA dGPUs, audio controllers, and USB Type-C controllers.
-- **Xorg Fallback (`/etc/X11/xorg.conf.d/10-envytui.conf`):** Formats PCI addresses into `PCI:bus:dev:func` syntax for X11 / XWayland compatibility.
+- **Modprobe Configuration (`/etc/modprobe.d/nuvix.conf`):** Manages kernel module blacklisting (`Integrated`) or `NVreg_DynamicPowerManagement` and `nvidia-drm modeset=1` options (`Hybrid` and `Nvidia`).
+- **Udev Rules (`/etc/udev/rules.d/10-nuvix.rules`):** Sets PCIe Runtime Power Management (`power/control="auto"` or `"on"`) for NVIDIA PCI devices.
+- **Xorg Configuration (`/etc/X11/xorg.conf.d/10-nuvix.conf`):** Generates valid `ServerLayout`, `Device`, and matching `Screen` sections with decimal Xorg BusIDs (`PCI:bus:dev:func` for domain 0, and `PCI:bus@domain:dev:func` for non-zero PCI domains).
 
 ---
 
-## ⚙️ Layer 3: Optimus Engine & Strategy Pattern
-
-Core business logic is encapsulated in `OptimusEngine` using the **Strategy Pattern**.
+## Layer 3: Optimus Engine, Privileges & Safe Reboot
 
 ### 3.1 Reflection-Free Strategy Resolution
-To maintain NativeAOT compatibility, dynamic reflection (e.g., `Assembly.GetTypes()`) is strictly avoided. Strategies (`IntegratedModeStrategy`, `HybridModeStrategy`, `NvidiaModeStrategy`) are registered with the DI container as `IEnumerable<IOptimusModeStrategy>` and resolved using strong compile-time LINQ filters:
+To remain 100% NativeAOT-safe, dynamic assembly scanning is never used. Strategies (`OptimusModeStrategy` instances for `Integrated`, `Hybrid`, and `Nvidia`) are explicitly registered in DI as `IEnumerable<IOptimusModeStrategy>` and resolved via compile-time LINQ filtering.
 
-```csharp
-var strategy = _strategies.FirstOrDefault(s => s.TargetMode == targetMode);
-```
+### 3.2 Root Privilege Verification
+`LinuxRootAccessValidator` invokes POSIX `geteuid()` from `libc` via AOT-compatible `[LibraryImport]`. Non-root invocations of state-mutating operations fail cleanly with `UnauthorizedAccessException`.
 
-### 3.2 System Calls via POSIX P/Invoke
-`envytui` interacts directly with Linux kernel APIs via C# 11+ AOT-friendly `[LibraryImport]`:
-
-- **Root Access Validation:** Executes `geteuid()` from `libc`. If EUID is not `0`, operations requiring elevated permissions are halted cleanly without raw stack trace dumps.
-- **Graceful Reboot:** When a system restart is requested, `envytui` invokes POSIX `sync()` to flush dirty file buffers to disk followed by `reboot(LINUX_REBOOT_CMD_RESTART)`, avoiding external processes like `systemctl` or `shutdown`.
+### 3.3 Graceful System Reboot (`SystemdRebooter`)
+Instead of invoking raw `libc reboot()` or `/proc/sysrq-trigger` (which bypasses init shutdown and risks data loss), `nuvix` defaults to writing configs without rebooting. When reboot is explicitly requested:
+- In the TUI (`DashboardView`), a cancellable 5-second countdown runs **after** configuration files are saved and **before** triggering reboot (pressing `Ctrl+C` cancels cleanly).
+- `SystemdRebooter` invokes `/usr/bin/systemctl reboot` (or `/bin/systemctl reboot`) cleanly; if `systemctl` is unavailable or fails, `nuvix` prints a warning instructing the user to reboot manually.
 
 ---
 
-## ⚡ Layer 4: NativeAOT Optimization Advantages
+## Layer 4: NativeAOT Compatibility
 
-`envytui` is published as a **NativeAOT (Ahead-Of-Time)** native binary (`linux-x64`).
+`nuvix` is configured for NativeAOT publishing (`<PublishAot>true</PublishAot>`, `<InvariantGlobalization>true</InvariantGlobalization>`):
 
-| Optimization | Benefit |
-| :--- | :--- |
-| **No JIT Compilation** | Zero execution warmup time; instant CLI execution (< 10ms). |
-| **Dead Code Trimming** | Unused framework classes are stripped, yielding a small native binary size. |
-| **Low Memory Footprint** | Extremely compact RSS memory usage (~15MB). |
-| **Zero Runtime Dependencies** | Runs on any glibc-based Linux distribution without requiring .NET runtime, Python, or shell utilities. |
+- `Spectre.Console.Cli` command types and settings are annotated with `[DynamicDependency]` so the IL trimmer preserves required metadata.
+- `TypeRegistrar` and `TypeResolver` integrate `Microsoft.Extensions.DependencyInjection` without runtime reflection emitters.
+- All dynamic strings rendered via `Spectre.Console` markup (including exception messages and `sysfs` values) are escaped via `Markup.Escape(...)`.
 
 ---
 
-## 📁 Project Directory Structure
+## Testing Strategy (`tests/Nuvix.Tests`)
 
-```text
-src/EnvyTui/
-├── Abstractions/                  # Core Interfaces & Contracts
-│   ├── ISysFsReader.cs
-│   ├── IGpuDetector.cs
-│   ├── IPowerManager.cs
-│   ├── IConfigWriter.cs
-│   ├── IAtomicFileWriter.cs
-│   ├── IRootAccessValidator.cs
-│   ├── IOptimusModeStrategy.cs
-│   └── IOptimusEngine.cs
-├── Domain/                        # Strongly-Typed Models & Enums
-│   ├── Enums/                     # OptimusMode, GpuVendor, GpuPowerState
-│   └── Models/                    # GpuDeviceInfo, PowerSupplyInfo, OptimusConfigPathOptions
-├── Infrastructure/                # Hardware & OS Implementations
-│   ├── SysFs/                     # SysFsReader, SysFsGpuDetector, SysFsPowerManager
-│   ├── Configuration/             # AtomicFileWriter, ModprobeConfigWriter, UdevRulesWriter, XorgConfigWriter
-│   ├── Security/                  # LinuxRootAccessValidator (geteuid P/Invoke)
-│   └── Engine/                    # OptimusEngine & Strategies (Integrated, Hybrid, Nvidia)
-└── Presentation/                  # User Interface & CLI
-    ├── DependencyInjection/       # NativeAOT Spectre.Console TypeRegistrar & TypeResolver
-    ├── Views/                     # DashboardView (Spectre.Console TUI)
-    ├── Commands/                  # InteractiveCommand, SetModeCommand, StatusCommand
-    └── Program.cs                 # Main Entry Point & DI Bootstrapper
-```
+All OS paths are injectable via `OptimusConfigPathOptions`, and privileged/system boundaries are abstracted behind `IRootAccessValidator` and `ISystemRebooter`. The `Nuvix.Tests` xUnit suite creates isolated temporary directories and realistic mock `sysfs` trees (including driver symlinks, `power_state`, `power/runtime_status`, and `power_supply`) to test hardware detection, power parsing, atomic writes, config generators, engine orchestration, and CLI/markup safety without requiring root privileges or real Optimus hardware.

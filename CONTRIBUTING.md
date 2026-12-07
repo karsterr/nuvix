@@ -1,82 +1,86 @@
-# Contributing to envytui
+# Contributing to nuvix
 
-Thank you for your interest in contributing to **envytui**! We welcome bug reports, documentation updates, feature requests, and merge requests.
-
----
-
-## ⛔ The Golden Rule: Zero External Dependencies
-
-`envytui` was rewritten in C# 12 and .NET NativeAOT specifically to **eliminate all external dependencies** (such as `lspci`, `envycontrol`, `powerprofilesctl`, or subshell `bash` calls).
-
-> **CRITICAL REQUIREMENT FOR ALL CONTRIBUTIONS:**
-> Under **no circumstances** should new code invoke external CLI binaries via `Process.Start`, subshells, or shell scripts. All hardware detection, power status checks, and configuration logic MUST be implemented using:
-> 1. Pure `sysfs` parsing via `ISysFsReader`.
-> 2. Direct atomic filesystem operations via `IAtomicFileWriter`.
-> 3. C# POSIX `[LibraryImport]` P/Invoke bindings.
+Thank you for your interest in contributing to **nuvix**! We welcome bug reports, documentation updates, feature requests, and pull requests on [GitHub](https://github.com/karsterr/nuvix).
 
 ---
 
-## 🛠️ Development Setup & Building
+## Core Design Principle: Direct Kernel Interfaces
+
+`nuvix` was built in C# and .NET NativeAOT to **eliminate external CLI wrappers** for hardware detection and configuration management (no `lspci`, `envycontrol`, `powerprofilesctl`, or `gum` dependencies).
+
+> **REQUIREMENT FOR ALL CONTRIBUTIONS:**
+> All hardware discovery, power status checks, and configuration writes MUST use:
+> 1. Pure `sysfs` reads via `ISysFsReader`.
+> 2. Direct atomic filesystem writes via `IAtomicFileWriter` (with disk flush).
+> 3. NativeAOT-compatible `[LibraryImport]` P/Invoke bindings where POSIX syscalls (such as `geteuid`) are appropriate.
+>
+> *(The sole exception is optional graceful reboot via `ISystemRebooter` / `systemctl reboot`, so desktop sessions and services shut down cleanly.)*
+
+---
+
+## Development Setup & Building
 
 ### Prerequisites
 
-- [.NET 8.0 SDK or .NET 10.0 SDK](https://dotnet.microsoft.com/download)
-- Standard C build tools (`gcc` or `clang`) for NativeAOT compilation.
-- Linux operating system with dual-GPU (Optimus) hardware or mock `sysfs` tree for testing.
+- [.NET 10.0 SDK](https://dotnet.microsoft.com/download) (or `.NET 8.0 SDK` with `-p:NuvixTargetFramework=net8.0` for local build/test)
+- Native C/C++ build tools (`clang` or `gcc` + `zlib` dev headers) for NativeAOT compilation
+- Linux operating system (real NVIDIA Optimus hardware or automated mock `sysfs` tests)
 
 ### 1. Clone the Repository
 
 ```bash
-git clone https://gitlab.com/karsterr/envytui.git
-cd envytui
+git clone https://github.com/karsterr/nuvix.git
+cd nuvix
 ```
 
-### 2. Local Debug Build & Test
-
-You can build and test the project in JIT mode during development:
+### 2. Local Debug Build & Unit Tests
 
 ```bash
-dotnet build src/EnvyTui/EnvyTui.csproj
-dotnet run --project src/EnvyTui/EnvyTui.csproj -- status
+dotnet build Nuvix.sln
+dotnet test Nuvix.sln
+dotnet run --project src/Nuvix/Nuvix.csproj -- status
 ```
 
 ### 3. NativeAOT Release Publishing
 
-Before submitting a Merge Request, verify that the project compiles cleanly under **NativeAOT**:
+Before submitting a Pull Request, verify that the project publishes cleanly under **NativeAOT**:
 
 ```bash
-dotnet publish src/EnvyTui/EnvyTui.csproj -c Release -r linux-x64 /p:PublishAot=true
+dotnet publish src/Nuvix/Nuvix.csproj -c Release -r linux-x64
 ```
 
 The compiled standalone native binary will be generated at:
-`src/EnvyTui/bin/Release/net10.0/linux-x64/publish/envytui`
+`src/Nuvix/bin/Release/net10.0/linux-x64/publish/nuvix`
 
-Test the native executable:
+Verify the native executable:
+
 ```bash
-./src/EnvyTui/bin/Release/net10.0/linux-x64/publish/envytui status
+./src/Nuvix/bin/Release/net10.0/linux-x64/publish/nuvix status
 ```
 
 ---
 
-## 📐 Code Style & Architecture Guidelines
+## Code Style & Architecture Guidelines
 
-1. **NativeAOT Compatibility:** Avoid dynamic reflection (`Type.GetType()`, reflection-based JSON serialization, or dynamic proxies). All dependencies must be resolvable at compile time.
-2. **Nullable Reference Types:** Maintain `#nullable enable` across all files. Do not ignore nullability warnings.
-3. **Immutability:** Use C# `record` types (`GpuDeviceInfo`, `PowerSupplyInfo`) for domain data transfers.
-4. **Dependency Injection:** Always inject interfaces (`ISysFsReader`, `IGpuDetector`, `IConfigWriter`) into constructors rather than hardcoding static dependencies. This preserves unit testing capability.
+1. **NativeAOT Compatibility:** Avoid dynamic reflection (`Assembly.GetTypes()`, reflection-based serialization, or dynamic proxies). Keep all DI registrations compile-time resolvable.
+2. **Nullable Reference Types:** Keep `<Nullable>enable</Nullable>` clean with zero warnings.
+3. **Immutability:** Use C# `record` types (`GpuDeviceInfo`, `PowerSupplyInfo`) for domain data models.
+4. **Dependency Injection & Testability:** Inject interfaces (`ISysFsReader`, `IGpuDetector`, `IConfigWriter`, `ISystemRebooter`) into constructors and add unit tests in `tests/Nuvix.Tests/`.
+5. **Markup Safety:** Escape all dynamic strings (especially exception messages and `sysfs` attributes) with `Markup.Escape(...)` before passing to `Spectre.Console`.
+6. **Language Consistency:** Write all code, comments, logs, and exception messages in clear English.
 
 ---
 
-## 🔀 Merge Request (MR) Guidelines
+## Pull Request Guidelines
 
-1. **Fork the Repository:** Create a feature branch off `main` (e.g. `feature/support-custom-path` or `fix/sysfs-parser-edge-case`).
-2. **Commit Messages:** Write clear, concise commit messages following Conventional Commits where possible:
+1. **Fork the Repository:** Create a feature branch off `main` (e.g. `feat/support-custom-path` or `fix/sysfs-parser-edge-case`).
+2. **Commit Messages:** Follow Conventional Commits where possible:
    ```text
    feat(sysfs): add support for secondary 3D controllers
    fix(atomic): handle read-only filesystem gracefully
-   docs(readme): update NativeAOT build instructions
+   test(xorg): cover non-zero PCI domain formatting
    ```
-3. **Test on Hardware:** Test your changes on real NVIDIA Optimus hardware or verify using overridden `OptimusConfigPathOptions` test paths.
-4. **Submit Merge Request:** Open an MR against the `main` branch with a description of the changes and motivation.
+3. **Run Tests:** Verify `dotnet test Nuvix.sln` passes locally and CI is green.
+4. **Submit Pull Request:** Open a PR against `main` on [GitHub](https://github.com/karsterr/nuvix/pulls) describing the motivation and changes.
 
-Thank you for helping make `envytui` the best GPU manager for Linux!
+Thank you for helping make `nuvix` a reliable GPU session manager for Linux!
