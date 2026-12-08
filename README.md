@@ -9,6 +9,8 @@
   <img src="https://img.shields.io/badge/Platform-Linux-lightgrey?style=for-the-badge&logo=linux" alt="Linux" />
 </p>
 
+**Demo Video (1080p60, 1:20):** [Watch technical walkthrough on YouTube](https://youtu.be/nBXJKyEL5D4)
+
 ---
 
 ## Overview
